@@ -1,0 +1,22 @@
+{
+  "name": "kusage",
+  "version": "0.1.0",
+  "description": "Token usage and input/output speed telemetry plugin for Claude Code CLI",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "bin": {
+    "kusage": "./bin/kusage.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --no-warnings=ExperimentalWarning --test dist/tests/*.test.js"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "kusage-local",
+  "owner": {
+    "name": "kusage"
+  },
+  "metadata": {
+    "description": "Local marketplace for kusage token usage & speed telemetry plugin"
+  },
+  "plugins": [
+    {
+      "name": "kusage",
+      "description": "Real-time token usage, cache hit rate, TTFT, and input/output speed telemetry for Claude Code CLI",
+      "version": "0.1.0",
+      "source": "./"
+    }
+  ]
+}

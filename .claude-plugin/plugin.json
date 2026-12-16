@@ -1,0 +1,9 @@
+{
+  "name": "kusage",
+  "version": "0.1.0",
+  "description": "Real-time token usage, cache hit rate, TTFT, and input/output speed telemetry for Claude Code CLI",
+  "license": "MIT",
+  "author": {
+    "name": "kusage"
+  }
+}

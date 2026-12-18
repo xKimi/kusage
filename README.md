@@ -1,12 +1,10 @@
 # kusage
 
-**English** | [简体中文](./README.zh-CN.md)
-
 Real-time **Token Usage** & **Input/Output Speed (TTFT / Prefill / Decode tok/s)** telemetry plugin for **Claude Code CLI**. Built with Node.js ≥ 22.5.0 and TypeScript with zero runtime external dependencies (using built-in Node SQLite).
 
 ## Purpose & Key Features
 
-- **Real-Time Bottom `statusLine`**: Reads atomic JSON hot snapshots without blocking conversations or querying SQLite directly, displaying the active model, context window usage (`Ctx %`), cumulative input/output tokens with cache hit rate (`%⚡`), input/output speed, `TTFT`, and estimated cost.
+- **Real-Time Bottom `statusLine`**: Reads atomic JSON hot snapshots without blocking conversations or querying SQLite directly, displaying the current working directory and Git branch, active model, context window usage (`Ctx %`), cumulative input/output tokens with cache hit rate (`%⚡`), input/output speed, `TTFT`, and estimated cost.
 - **Zero-Buffering Local SSE Reverse Proxy (Exact Speed)**: Transparently proxies `POST /v1/messages` with zero added buffering latency, accurately measuring **TTFT**, **Effective Input Throughput (tok/s)**, **Uncached Prefill Speed (tok/s)**, and **Output Decode Speed (tok/s)** — built for custom `ANTHROPIC_BASE_URL` gateways and third-party Anthropic-compatible models (Claude, Kimi, DeepSeek, GLM, MiniMax, Qwen, LiteLLM, etc.).
 - **Multi-Source Precision Fusion & Deduplication**: Combines the SSE Proxy (`proxy` exact mode), OTLP/HTTP JSON Receiver (`otel`), and `statusLine` stdin delta fallback, deduplicating by `request_id` while preserving the highest timing precision.
 - **Automatic Lifecycle Hooks**: Built-in `SessionStart` hook automatically ensures the local background daemon is running (`daemon ensure --quiet`), and the `Stop` hook syncs state when a turn finishes.
@@ -86,11 +84,12 @@ Common `setup` options:
 Once `setup` is complete, Claude Code's bottom status line displays live telemetry such as:
 
 ```text
-claude-sonnet-4-6 │ Ctx 42% │ In 125.4k (78%⚡) Out 4.2k │ ↓48.5k/s ↑86.2/s │ TTFT 1.2s │ $0.08
+kusage (main) │ claude-sonnet-4-6 │ Ctx 42% │ In 125.4k (78%⚡) Out 4.2k │ ↓48.5k/s ↑86.2/s │ TTFT 1.2s │ $0.08
 ```
 
 Field breakdown:
 
+- **Working Directory & Git Branch**: Current working directory (condensed relative to the workspace root when inside a subdirectory) and active Git branch (or `@short-sha` on detached HEAD).
 - **Model**: Active model name for the current session (e.g., `claude-sonnet-4-6`).
 - **`Ctx %`**: Context window usage percentage (color-coded green/yellow/red by threshold).
 - **`In ... (XX%⚡) Out ...`**: Cumulative input/output tokens and cache hit rate (`cache_read / total_input`).

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { renderStatusLine } from '../src/adapters/claude-cli/statusline.js';
+import { formatCwd, getGitBranch, renderStatusLine } from '../src/adapters/claude-cli/statusline.js';
 import { getSessionSnapshotPath, writeJsonAtomic } from '../src/core/paths.js';
 import type { LiveSnapshot } from '../src/core/types.js';
 
@@ -111,5 +111,118 @@ describe('statusline', () => {
     );
 
     assert.ok(out2.includes('E2E ↓2.0k/s ↑100.0/s'));
+  });
+
+  it('formats current working directory cleanly across home, root, and project_dir', () => {
+    const fakeHome = '/Users/tester';
+    assert.equal(formatCwd('/Users/tester', null, fakeHome), '~');
+    assert.equal(formatCwd('/', null, fakeHome), '/');
+    assert.equal(formatCwd('/Users/tester/projects/kusage', null, fakeHome), 'kusage');
+    assert.equal(formatCwd('/Users/tester/projects/kusage/', null, fakeHome), 'kusage');
+    assert.equal(
+      formatCwd('/Users/tester/projects/kusage/src/cli', '/Users/tester/projects/kusage', fakeHome),
+      'kusage/src/cli',
+    );
+    assert.equal(
+      formatCwd(
+        '/Users/tester/projects/kusage/a/b/c/deep',
+        '/Users/tester/projects/kusage',
+        fakeHome,
+      ),
+      'kusage/…/deep',
+    );
+    assert.equal(
+      formatCwd('/Users/tester/other/repo', '/Users/tester/projects/kusage', fakeHome),
+      'repo',
+    );
+  });
+
+  it('detects git branch from .git/HEAD, nested dirs, worktree .git files, and detached HEAD', () => {
+    const nonGitDir = fs.mkdtempSync(path.join(tmpDir, 'nongit-'));
+    assert.equal(getGitBranch(nonGitDir), null);
+
+    const repoDir = fs.mkdtempSync(path.join(tmpDir, 'repo-'));
+    fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.git', 'HEAD'), 'ref: refs/heads/feat/my-branch\n', 'utf8');
+    assert.equal(getGitBranch(repoDir), 'feat/my-branch');
+
+    const nestedDir = path.join(repoDir, 'packages', 'core');
+    fs.mkdirSync(nestedDir, { recursive: true });
+    assert.equal(getGitBranch(nestedDir), 'feat/my-branch');
+
+    const wtGitDir = path.join(repoDir, '.git', 'worktrees', 'wt1');
+    fs.mkdirSync(wtGitDir, { recursive: true });
+    fs.writeFileSync(path.join(wtGitDir, 'HEAD'), 'ref: refs/heads/fix/worktree\n', 'utf8');
+    const wtDir = fs.mkdtempSync(path.join(tmpDir, 'wt-'));
+    fs.writeFileSync(path.join(wtDir, '.git'), `gitdir: ${wtGitDir}\n`, 'utf8');
+    assert.equal(getGitBranch(wtDir), 'fix/worktree');
+
+    fs.writeFileSync(
+      path.join(repoDir, '.git', 'HEAD'),
+      'abcdef1234567890abcdef1234567890abcdef12\n',
+      'utf8',
+    );
+    assert.equal(getGitBranch(repoDir), '@abcdef1');
+  });
+
+  it('renders cwd and git branch in statusline with and without color, and truncates long branches', () => {
+    const repoDir = path.join(tmpDir, 'my-app');
+    fs.mkdirSync(path.join(repoDir, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+
+    const plain = renderStatusLine(
+      {
+        session_id: 'sess_git_plain',
+        cwd: repoDir,
+        model: { display_name: 'Sonnet 4.6' },
+      },
+      { useColor: false },
+    );
+    assert.ok(plain.startsWith('my-app (main) │ Sonnet 4.6'));
+
+    const colored = renderStatusLine(
+      {
+        session_id: 'sess_git_color',
+        cwd: repoDir,
+        model: { display_name: 'Sonnet 4.6' },
+      },
+      { useColor: true },
+    );
+    assert.ok(colored.includes('\x1b[1;34mmy-app\x1b[0m \x1b[32m(main)\x1b[0m'));
+
+    const nonGitDir = path.join(tmpDir, 'plain-dir');
+    fs.mkdirSync(nonGitDir, { recursive: true });
+    const noGitOut = renderStatusLine(
+      {
+        session_id: 'sess_nongit',
+        cwd: nonGitDir,
+        model: { display_name: 'Sonnet 4.6' },
+      },
+      { useColor: false },
+    );
+    assert.ok(noGitOut.startsWith('plain-dir │ Sonnet 4.6'));
+
+    const longBranch = 'feature/very-long-branch-name-exceeding-limit';
+    const truncatedOut = renderStatusLine(
+      {
+        session_id: 'sess_long_branch',
+        cwd: repoDir,
+        model: { display_name: 'Sonnet 4.6' },
+      },
+      { useColor: false, gitBranch: longBranch },
+    );
+    assert.ok(truncatedOut.startsWith('my-app (feature/very-long-branch-name-e…) │ Sonnet 4.6'));
+
+    const subDir = path.join(repoDir, 'src', 'cli');
+    fs.mkdirSync(subDir, { recursive: true });
+    const wsOut = renderStatusLine(
+      {
+        session_id: 'sess_ws',
+        workspace: { current_dir: subDir, project_dir: repoDir },
+        model: { display_name: 'Sonnet 4.6' },
+      },
+      { useColor: false },
+    );
+    assert.ok(wsOut.startsWith('my-app/src/cli (main) │ Sonnet 4.6'));
   });
 });

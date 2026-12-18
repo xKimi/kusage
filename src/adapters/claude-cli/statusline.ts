@@ -1,4 +1,7 @@
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../../core/config.js';
 import {
@@ -14,7 +17,7 @@ import type { LiveSnapshot } from '../../core/types.js';
 export interface ClaudeStatusLineInput {
   session_id?: string;
   cwd?: string;
-  workspace?: { current_dir?: string };
+  workspace?: { current_dir?: string; project_dir?: string };
   model?: { id?: string; display_name?: string };
   context_window?: {
     total_input_tokens?: number;
@@ -83,6 +86,105 @@ function ansi(code: string, text: string, useColor: boolean): string {
   return useColor ? `\x1b[${code}m${text}\x1b[0m` : text;
 }
 
+export function formatCwd(
+  cwd: string,
+  projectDir?: string | null,
+  homeDir: string = os.homedir(),
+): string {
+  const normalized = path.resolve(cwd);
+  const home = homeDir ? path.resolve(homeDir) : '';
+
+  if (home && normalized === home) return '~';
+  if (normalized === path.parse(normalized).root) return normalized;
+
+  if (projectDir) {
+    const normalizedProj = path.resolve(projectDir);
+    const rel = path.relative(normalizedProj, normalized);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      const projName =
+        normalizedProj === home ? '~' : path.basename(normalizedProj) || normalizedProj;
+      const segs = rel.split(path.sep).filter(Boolean);
+      if (segs.length <= 2) {
+        return `${projName}/${segs.join('/')}`;
+      }
+      return `${projName}/…/${segs[segs.length - 1]}`;
+    }
+  }
+
+  return path.basename(normalized) || normalized;
+}
+
+export function getGitBranch(cwd: string): string | null {
+  try {
+    let dir = path.resolve(cwd);
+    let gitDir: string | null = null;
+
+    for (let i = 0; i < 64; i++) {
+      const dotGit = path.join(dir, '.git');
+      if (fs.existsSync(dotGit)) {
+        const stat = fs.statSync(dotGit);
+        if (stat.isDirectory()) {
+          gitDir = dotGit;
+        } else if (stat.isFile()) {
+          const content = fs.readFileSync(dotGit, 'utf8');
+          const match = content.match(/^gitdir:\s*(.+)$/m);
+          if (!match) return null;
+          gitDir = path.resolve(dir, match[1].trim());
+        }
+        break;
+      }
+
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+
+    if (!gitDir) return null;
+
+    const head = fs.readFileSync(path.join(gitDir, 'HEAD'), 'utf8').trim();
+    if (!head) return null;
+
+    if (head === 'ref: refs/heads/.invalid') {
+      try {
+        const branch = execFileSync('git', ['symbolic-ref', '--short', 'HEAD'], {
+          cwd,
+          encoding: 'utf8',
+          timeout: 150,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+        if (branch) return branch;
+      } catch {
+        // Fallback to short commit hash for detached HEAD in reftable repos
+      }
+      try {
+        const sha = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+          cwd,
+          encoding: 'utf8',
+          timeout: 150,
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+        return sha ? `@${sha}` : null;
+      } catch {
+        return null;
+      }
+    }
+
+    if (head.startsWith('ref: refs/heads/')) return head.slice('ref: refs/heads/'.length);
+    if (head.startsWith('ref: refs/tags/')) return head.slice('ref: refs/tags/'.length);
+    if (head.startsWith('ref: ')) return head.slice('ref: '.length);
+    if (/^[0-9a-f]{7,64}$/i.test(head)) return `@${head.slice(0, 7)}`;
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function formatBranch(branch: string, maxLen = 32): string {
+  if (branch.length <= maxLen) return branch;
+  return `${branch.slice(0, maxLen - 1)}…`;
+}
+
 function updateDeltaFallback(
   sessionId: string,
   totalInput: number,
@@ -126,12 +228,13 @@ function updateDeltaFallback(
 
 export function renderStatusLine(
   input: ClaudeStatusLineInput,
-  options?: { useColor?: boolean; nowMs?: number },
+  options?: { useColor?: boolean; nowMs?: number; gitBranch?: string | null; homeDir?: string },
 ): string {
   const useColor = options?.useColor ?? !process.env.NO_COLOR;
   const nowMs = options?.nowMs ?? Date.now();
   const sessionId = input.session_id?.trim() || 'default';
-  const cwd = input.cwd || input.workspace?.current_dir || null;
+  const cwd = input.cwd?.trim() || input.workspace?.current_dir?.trim() || null;
+  const projectDir = input.workspace?.project_dir?.trim() || null;
 
   // Record active session hint for SSE proxy correlation
   if (sessionId !== 'default') {
@@ -223,6 +326,13 @@ export function renderStatusLine(
   const sep = ansi('90', ' │ ', useColor);
   const parts: string[] = [];
 
+  if (cwd) {
+    const displayCwd = formatCwd(cwd, projectDir, options?.homeDir);
+    const branch = options?.gitBranch !== undefined ? options.gitBranch : getGitBranch(cwd);
+    const cwdPart = ansi('1;34', displayCwd, useColor);
+    parts.push(branch ? `${cwdPart} ${ansi('32', `(${formatBranch(branch)})`, useColor)}` : cwdPart);
+  }
+
   parts.push(ansi('1;36', model, useColor));
 
   if (ctxPct !== null) {
@@ -296,6 +406,10 @@ async function main(): Promise<void> {
     } catch {
       parsed = {};
     }
+  }
+
+  if (!parsed.cwd && !parsed.workspace?.current_dir) {
+    parsed.cwd = process.cwd();
   }
 
   const kusageLine = renderStatusLine(parsed);
